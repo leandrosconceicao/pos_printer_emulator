@@ -247,4 +247,4 @@ cd scripts && python3 -m unittest test_bluetooth_bridge
 
 Os testes comparam a comanda desenhada com as imagens em `test/goldens/`, geradas no Linux. Se mudar o desenho de propósito, rode `flutter test --update-goldens` e confira as imagens.
 
-As licenças das fontes DejaVu Sans Mono e Roboto estão em `fonts/`.
+As licenças das fontes DejaVu Sans Mono e Barlow estão em `fonts/`.

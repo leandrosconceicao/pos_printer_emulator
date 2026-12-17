@@ -9,6 +9,7 @@ import 'package:pos_printer_emulator/main.dart';
 import 'package:pos_printer_emulator/printer.dart';
 import 'package:pos_printer_emulator/receipt_view.dart';
 import 'package:pos_printer_emulator/server.dart';
+import 'package:pos_printer_emulator/theme.dart';
 
 /// Comanda com todos os recursos desenháveis.
 final sample = [
@@ -24,6 +25,18 @@ final sample = [
   ...latin1.encode('\x1d(k\x03\x001C\x06\x1d(k\x16\x001P0https://exemplo.com'),
   ...latin1.encode('\x1d(k\x03\x001Q0\x1cp\x01\x00\n\x1dV\x00'),
 ];
+
+/// O Align da animação de saída do papel da comanda com [text].
+Align feedOf(WidgetTester tester, String text) => tester.widget<Align>(
+  find
+      .ancestor(
+        of: find.byWidgetPredicate(
+          (w) => w is ReceiptView && w.receipt.text == '$text\n',
+        ),
+        matching: find.byType(Align),
+      )
+      .first,
+);
 
 void main() {
   setUpAll(() async {
@@ -76,13 +89,13 @@ void main() {
   ) async {
     final hub = PrinterHub(loadPrinters(null));
     await tester.pumpWidget(EmulatorApp(HomePage(hub)));
-    await tester.tap(find.text('Digitar texto'));
+    await tester.tap(find.byTooltip('Digitar texto'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Olá');
     await tester.tap(find.text('Imprimir'));
     await tester.pumpAndSettle();
     expect(hub.printers.single.jobs.single.receipts.single.text, 'Olá\n');
-    await tester.tap(find.text('Limpar'));
+    await tester.tap(find.byTooltip('Limpar'));
     await tester.pump();
     expect(find.byType(ReceiptView), findsNothing);
   });
@@ -164,7 +177,94 @@ void main() {
   ) async {
     final hub = PrinterHub(loadPrinters(null));
     await tester.pumpWidget(EmulatorApp(HomePage(hub, shown: const [1234])));
-    expect(find.text('Digitar texto'), findsOneWidget);
+    expect(find.byTooltip('Digitar texto'), findsOneWidget);
+  });
+
+  testWidgets('só a comanda que chega depois sai da fenda animada', (
+    tester,
+  ) async {
+    final hub = PrinterHub(loadPrinters(null));
+    final printer = hub.printers.single;
+    hub.submit(printer, encodeText('antiga'));
+    await tester.pumpWidget(EmulatorApp(HomePage(hub)));
+    double reveal(String text) => feedOf(tester, text).heightFactor!;
+    expect(reveal('antiga'), 1);
+
+    hub.submit(printer, encodeText('nova'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(reveal('nova'), inExclusiveRange(0, 1));
+    expect(reveal('antiga'), 1);
+    await tester.pumpAndSettle();
+    expect(reveal('nova'), 1);
+  });
+
+  testWidgets('com redução de movimento a comanda aparece direto', (
+    tester,
+  ) async {
+    final hub = PrinterHub(loadPrinters(null));
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(disableAnimations: true),
+        child: EmulatorApp(HomePage(hub)),
+      ),
+    );
+    hub.submit(hub.printers.single, encodeText('nova'));
+    await tester.pump();
+    expect(feedOf(tester, 'nova').heightFactor, 1);
+  });
+
+  testWidgets('troca o tema pela lista lateral', (tester) async {
+    addTearDown(() => themeMode.value = ThemeMode.system);
+    await tester.pumpWidget(
+      EmulatorApp(HomePage(PrinterHub(loadPrinters(null)))),
+    );
+    Brightness brightness() =>
+        Theme.of(tester.element(find.text('Impressoras'))).brightness;
+    await tester.tap(find.byTooltip('Tema escuro'));
+    await tester.pumpAndSettle();
+    expect(brightness(), Brightness.dark);
+    await tester.tap(find.byTooltip('Tema claro'));
+    await tester.pumpAndSettle();
+    expect(brightness(), Brightness.light);
+  });
+
+  testWidgets('58 mm fica mais estreita que 80 mm lado a lado', (tester) async {
+    tester.view
+      ..physicalSize = const Size(1366, 768)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final hub = PrinterHub([
+      Printer(name: 'Caixa', port: 9100, paperMm: 80),
+      Printer(name: 'Bar', port: 9101, paperMm: 58),
+    ]);
+    for (final p in hub.printers) {
+      hub.submit(p, encodeText(p.name));
+    }
+    await tester.pumpWidget(
+      EmulatorApp(HomePage(hub, shown: const [9100, 9101])),
+    );
+    double shown(String text) => tester
+        .getSize(
+          find.ancestor(
+            of: find.byWidgetPredicate(
+              (w) => w is ReceiptView && w.receipt.text == '$text\n',
+            ),
+            matching: find.byType(FittedBox),
+          ),
+        )
+        .width;
+    expect(shown('Bar') / shown('Caixa'), closeTo(348 / 480, 0.01));
+  });
+
+  testWidgets('edita e remove pelo menu da impressora', (tester) async {
+    final hub = PrinterHub(loadPrinters(null));
+    await tester.pumpWidget(EmulatorApp(HomePage(hub)));
+    await tester.tap(find.byTooltip('Opções de Caixa'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remover'));
+    await tester.pumpAndSettle();
+    expect(find.text('Remover Caixa?'), findsOneWidget);
   });
 
   testWidgets('recusa porta repetida ou da API', (tester) async {

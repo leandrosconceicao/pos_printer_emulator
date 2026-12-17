@@ -8,9 +8,26 @@ const _scale = 0.75;
 /// Margem não imprimível: 5 mm de cada lado na bobina de 58, 4 mm na de 80.
 double _margin(int width) => width == 384 ? 40 : 32;
 
+/// Profundidade e largura dos dentes do corte serrilhado, em pixels.
+const _tooth = 6.0;
+const _toothWidth = 10.0;
+
+/// Tamanho do papel na tela, sem redução, para [dots] de área de impressão.
+double paperWidth(int dots) => (dots + 2 * _margin(dots)) * _scale;
+
+Size receiptSize(Receipt receipt) => Size(
+  paperWidth(receipt.width),
+  (receipt.height + 2 * _margin(receipt.width)) * _scale + _tooth,
+);
+
 class ReceiptView extends StatelessWidget {
-  const ReceiptView(this.receipt, {super.key});
+  const ReceiptView(
+    this.receipt, {
+    super.key,
+    this.paper = const Color(0xFFFCFCF8),
+  });
   final Receipt receipt;
+  final Color paper;
 
   @override
   Widget build(BuildContext context) {
@@ -19,11 +36,8 @@ class ReceiptView extends StatelessWidget {
       label: receipt.text,
       child: RepaintBoundary(
         child: CustomPaint(
-          size: Size(
-            (receipt.width + 2 * margin) * _scale,
-            (receipt.height + 2 * margin) * _scale,
-          ),
-          painter: _ReceiptPainter(receipt, margin),
+          size: receiptSize(receipt),
+          painter: _ReceiptPainter(receipt, margin, paper),
         ),
       ),
     );
@@ -31,9 +45,10 @@ class ReceiptView extends StatelessWidget {
 }
 
 class _ReceiptPainter extends CustomPainter {
-  _ReceiptPainter(this.receipt, this.margin);
+  _ReceiptPainter(this.receipt, this.margin, this.paper);
   final Receipt receipt;
   final double margin;
+  final Color paper;
 
   static const _ink = Color(0xFF1A1A1A);
   static final _inkPaint = Paint()
@@ -44,8 +59,10 @@ class _ReceiptPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final sheet = _sheet(size);
     canvas
-      ..drawRect(Offset.zero & size, Paint()..color = const Color(0xFFFDFDFB))
+      ..drawShadow(sheet, Colors.black, 2, false)
+      ..drawPath(sheet, Paint()..color = paper)
       ..scale(_scale)
       ..translate(margin, margin)
       // A impressora corta o que passa da área de impressão.
@@ -131,6 +148,24 @@ class _ReceiptPainter extends CustomPainter {
     return path;
   }
 
+  /// Folha com o pé serrilhado, como o corte da guilhotina.
+  static Path _sheet(Size size) {
+    final bottom = size.height - _tooth;
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width, bottom);
+    final teeth = (size.width / _toothWidth).round();
+    final step = size.width / teeth;
+    for (var i = teeth; i > 0; i--) {
+      path
+        ..lineTo((i - 0.5) * step, size.height)
+        ..lineTo((i - 1) * step, bottom);
+    }
+    return path..close();
+  }
+
   @override
-  bool shouldRepaint(_ReceiptPainter old) => old.receipt != receipt;
+  bool shouldRepaint(_ReceiptPainter old) =>
+      old.receipt != receipt || old.paper != paper;
 }

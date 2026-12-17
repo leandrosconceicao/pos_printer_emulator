@@ -9,13 +9,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'escpos.dart';
 import 'printer.dart';
+import 'printer_face.dart';
 import 'receipt_view.dart';
 import 'server.dart';
+import 'theme.dart';
 import 'web_home.dart';
 
 const _configKey = 'printers';
 const _tokenKey = 'token';
 const _shownKey = 'shownPrinters';
+const _themeKey = 'theme';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,6 +29,10 @@ Future<void> main() async {
   ];
   void saveShown(List<int> ports) =>
       prefs.setStringList(_shownKey, [for (final p in ports) '$p']);
+  themeMode.value =
+      ThemeMode.values.asNameMap()[prefs.getString(_themeKey)] ??
+      ThemeMode.system;
+  themeMode.addListener(() => prefs.setString(_themeKey, themeMode.value.name));
   if (kIsWeb) {
     final page = Uri.base;
     // Com `flutter run -d chrome` a página vem do servidor de desenvolvimento,
@@ -80,11 +87,16 @@ class EmulatorApp extends StatelessWidget {
   final Widget home;
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Emulador de impressora POS',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(colorSchemeSeed: const Color(0xFF2F5D62)),
-    home: home,
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: themeMode,
+    builder: (context, mode, _) => MaterialApp(
+      title: 'Emulador de impressora POS',
+      debugShowCheckedModeBanner: false,
+      theme: buildTheme(Brightness.light),
+      darkTheme: buildTheme(Brightness.dark),
+      themeMode: mode,
+      home: home,
+    ),
   );
 }
 
@@ -116,6 +128,12 @@ class _HomePageState extends State<HomePage> {
   late List<int> _shown = [...widget.shown];
 
   bool get _narrow => MediaQuery.sizeOf(context).width < 700;
+
+  /// Comandas já mostradas: só as que chegam depois saem da fenda animadas.
+  final Set<String> _seen = {};
+
+  /// Impressoras cujas comandas já foram mostradas ao menos uma vez.
+  final Set<int> _known = {};
 
   /// Impressoras na tela: as marcadas que existem, ou a primeira cadastrada.
   /// Na tela estreita, só a última marcada.
@@ -206,17 +224,36 @@ class _HomePageState extends State<HomePage> {
     stream: hub.changes,
     builder: (context, _) {
       final visible = _visible();
-      final content = visible.isEmpty
-          ? const Center(child: Text('Adicione uma impressora.'))
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (i, printer) in visible.indexed) ...[
-                  if (i > 0) const VerticalDivider(width: 1),
-                  Expanded(child: _receipts(printer)),
-                ],
-              ],
-            );
+      final content = ColoredBox(
+        color: PrinterColors.of(context).bench,
+        child: visible.isEmpty
+            ? const Center(child: Text('Adicione uma impressora.'))
+            : Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                // Uma escala só para todas as colunas: a bobina de 58 mm
+                // continua mais estreita que a de 80 mm.
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    const gap = 12.0, sides = 2 * 28.0;
+                    final column =
+                        (constraints.maxWidth - gap * (visible.length - 1)) /
+                        visible.length;
+                    final widest = visible
+                        .map((p) => paperWidth(p.dots))
+                        .reduce(max);
+                    final scale = min(1.0, (column - sides) / widest);
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: gap,
+                      children: [
+                        for (final printer in visible)
+                          Expanded(child: _receipts(printer, scale)),
+                      ],
+                    );
+                  },
+                ),
+              ),
+      );
       if (_narrow) {
         return Scaffold(
           appBar: AppBar(title: const Text('Emulador POS')),
@@ -240,7 +277,15 @@ class _HomePageState extends State<HomePage> {
     final colors = Theme.of(context).colorScheme;
     return Material(
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+            child: Text(
+              'Impressoras',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+          ),
           Expanded(
             child: ListView(
               children: [
@@ -267,18 +312,23 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                     onTap: () => _tapPrinter(p),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'Editar ${p.name}',
-                          icon: const Icon(Icons.edit_outlined),
-                          onPressed: () => _edit(p),
+                    trailing: PopupMenuButton<void Function()>(
+                      tooltip: 'Opções de ${p.name}',
+                      onSelected: (action) => action(),
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: () => _edit(p),
+                          child: const ListTile(
+                            leading: Icon(Icons.edit_outlined),
+                            title: Text('Editar'),
+                          ),
                         ),
-                        IconButton(
-                          tooltip: 'Remover ${p.name}',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () => _remove(p),
+                        PopupMenuItem(
+                          value: () => _remove(p),
+                          child: const ListTile(
+                            leading: Icon(Icons.delete_outline),
+                            title: Text('Remover'),
+                          ),
                         ),
                       ],
                     ),
@@ -303,6 +353,32 @@ class _HomePageState extends State<HomePage> {
                   icon: const Icon(Icons.add),
                   label: const Text('Adicionar impressora'),
                 ),
+                const SizedBox(height: 16),
+                ValueListenableBuilder(
+                  valueListenable: themeMode,
+                  builder: (context, mode, _) => SegmentedButton<ThemeMode>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(
+                        value: ThemeMode.system,
+                        icon: Icon(Icons.brightness_auto_outlined),
+                        tooltip: 'Tema do sistema',
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.light,
+                        icon: Icon(Icons.light_mode_outlined),
+                        tooltip: 'Tema claro',
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.dark,
+                        icon: Icon(Icons.dark_mode_outlined),
+                        tooltip: 'Tema escuro',
+                      ),
+                    ],
+                    selected: {mode},
+                    onSelectionChanged: (s) => themeMode.value = s.single,
+                  ),
+                ),
                 const SizedBox(height: 12),
                 Text(
                   hub.error ?? 'API HTTP na porta ${hub.httpPort}',
@@ -326,106 +402,132 @@ class _HomePageState extends State<HomePage> {
     if (_narrow) Navigator.of(context).maybePop();
   }
 
-  Widget _receipts(Printer printer) {
+  Widget _receipts(Printer printer, double scale) {
     final entries = [
       for (final job in printer.jobs.reversed)
-        for (final receipt in job.receipts.reversed) (job.time, receipt),
+        for (final (i, receipt) in job.receipts.indexed.toList().reversed)
+          (
+            '${printer.port}/${job.time.microsecondsSinceEpoch}/$i',
+            job.time,
+            receipt,
+          ),
     ];
+    // Ao abrir, ou ao marcar a impressora, o que já existe aparece parado.
+    // Marca tudo agora, senão as comandas fora da tela animariam ao rolar.
+    final firstTime = _known.add(printer.port);
+    final arrived = {
+      for (final (key, _, _) in entries)
+        if (_seen.add(key) && !firstTime) key,
+    };
+    final colors = PrinterColors.of(context);
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.all(16),
-          // Colunas estreitas mostram só os ícones, para os cabeçalhos terem
-          // a mesma altura e as comandas começarem alinhadas.
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final compact = constraints.maxWidth < 440;
-              final clear = entries.isEmpty ? null : () => hub.clear(printer);
-              void type() => _typeText(printer);
-              return Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      printer.name,
-                      style: Theme.of(context).textTheme.titleLarge,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (compact) ...[
-                    IconButton(
-                      tooltip: 'Limpar',
-                      onPressed: clear,
-                      icon: const Icon(Icons.clear_all),
-                    ),
-                    IconButton.filledTonal(
-                      tooltip: 'Digitar texto',
-                      onPressed: type,
-                      icon: const Icon(Icons.keyboard),
-                    ),
-                  ] else ...[
-                    TextButton.icon(
-                      onPressed: clear,
-                      icon: const Icon(Icons.clear_all),
-                      label: const Text('Limpar'),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.tonalIcon(
-                      onPressed: type,
-                      icon: const Icon(Icons.keyboard),
-                      label: const Text('Digitar texto'),
-                    ),
-                  ],
-                ],
-              );
-            },
+        ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+          child: PrinterFace(
+            printer,
+            onClear: entries.isEmpty ? null : () => hub.clear(printer),
+            onType: () => _typeText(printer),
+            slotWidth: paperWidth(printer.dots) * scale,
           ),
         ),
         Expanded(
-          child: ColoredBox(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            child: entries.isEmpty
-                ? Center(
-                    child: Text(
-                      'Nenhuma comanda. ${hub.howToSend(printer)}',
-                      textAlign: TextAlign.center,
+          child: entries.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    'Nenhuma comanda ainda.\n${hub.howToSend(printer)}',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.all(24),
-                    itemCount: entries.length,
-                    itemBuilder: (_, i) => _entry(entries[i].$1, entries[i].$2),
                   ),
-          ),
+                )
+              // O papel fica logo abaixo da fenda, sem espaço no topo.
+              : ListView.builder(
+                  padding: const EdgeInsets.only(bottom: 24),
+                  itemCount: entries.length,
+                  itemBuilder: (_, i) {
+                    final (key, time, receipt) = entries[i];
+                    return _entry(
+                      key,
+                      time,
+                      receipt,
+                      arrived.contains(key),
+                      colors,
+                      scale,
+                    );
+                  },
+                ),
         ),
       ],
     );
   }
 
-  Widget _entry(DateTime time, Receipt receipt) => Padding(
-    key: ObjectKey(receipt),
-    padding: const EdgeInsets.only(bottom: 32),
-    child: Column(
-      children: [
-        Text(
-          [
-            time.hour,
-            time.minute,
-            time.second,
-          ].map((n) => '$n'.padLeft(2, '0')).join(':'),
-        ),
-        const SizedBox(height: 8),
-        FittedBox(fit: BoxFit.scaleDown, child: ReceiptView(receipt)),
-        for (final warning in receipt.warnings)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              warning,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+  Widget _entry(
+    String key,
+    DateTime time,
+    Receipt receipt,
+    bool animate,
+    PrinterColors colors,
+    double scale,
+  ) {
+    final size = receiptSize(receipt) * scale;
+    final theme = Theme.of(context);
+    final muted = TextStyle(
+      color: theme.colorScheme.onSurfaceVariant,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return Padding(
+      key: ValueKey(key),
+      padding: const EdgeInsets.only(bottom: 28),
+      child: Column(
+        children: [
+          FeedIn(
+            animate: animate,
+            paperDots: receipt.height,
+            child: SizedBox.fromSize(
+              size: size,
+              child: FittedBox(
+                child: ReceiptView(receipt, paper: colors.paper),
+              ),
             ),
           ),
-      ],
-    ),
-  );
+          const SizedBox(height: 6),
+          Text(
+            [
+              time.hour,
+              time.minute,
+              time.second,
+            ].map((n) => '$n'.padLeft(2, '0')).join(':'),
+            style: theme.textTheme.bodySmall?.merge(muted),
+          ),
+          for (final warning in receipt.warnings)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    size: 18,
+                    color: theme.colorScheme.error,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      warning,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Devolve uma [Printer] com os valores digitados, ou nulo se cancelado.

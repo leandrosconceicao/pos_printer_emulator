@@ -20,11 +20,13 @@ flutter:
   uses-material-design: true
   fonts:
     # Embutida para a versão web não depender da internet.
-    - family: Roboto
+    - family: Barlow
       fonts:
-        - asset: fonts/Roboto-Regular.ttf
-        - asset: fonts/Roboto-Medium.ttf
+        - asset: fonts/Barlow-Regular.ttf
+        - asset: fonts/Barlow-Medium.ttf
           weight: 500
+        - asset: fonts/Barlow-SemiBold.ttf
+          weight: 600
     - family: ReceiptMono
       fonts:
         - asset: fonts/DejaVuSansMono.ttf
