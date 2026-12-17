@@ -3,7 +3,7 @@
 Aplicativo desktop e web que se comporta como uma ou várias impressoras térmicas ESC/POS e mostra cada comanda na tela. Serve para testar a impressão do seu PDV sem gastar papel e sem ter a impressora.
 
 - Bobinas de 58 e 80 mm. Trocar o tamanho redesenha as comandas já recebidas.
-- Várias impressoras ao mesmo tempo (caixa, cozinha, bar), cada uma com sua porta.
+- Várias impressoras ao mesmo tempo (caixa, cozinha, bar), cada uma com sua porta. Marque até 3 na lista para ver as comandas lado a lado.
 - Entrada por rede, API HTTP, texto digitado ou fila de impressão do sistema.
 
 | | Desktop | Web |
@@ -26,6 +26,14 @@ dart run bin/server.dart
 ```
 
 Rode os comandos na pasta do projeto. O servidor mostra o endereço e o **token de acesso**. Abra `http://IP-DO-SERVIDOR:8080` e informe o token; o navegador o guarda para as próximas visitas.
+
+Para desenvolver com hot reload, deixe o servidor rodando e execute a configuração **Web (servidor local)** do VS Code, ou:
+
+```sh
+flutter run -d chrome --dart-define=SERVER=ws://localhost:8080/ws
+```
+
+Sem o `SERVER`, a página aberta pelo `flutter run` procura o servidor na porta dela e mostra "Sem conexão com o servidor".
 
 ### Configuração e token
 

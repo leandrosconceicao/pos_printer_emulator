@@ -59,7 +59,7 @@ class RemoteHub extends Hub {
       _connected = false;
       if (_closed) return;
       rejected = channel.closeCode == wsUnauthorized;
-      error = 'Sem conexão com o servidor. Tentando de novo.';
+      error = 'Sem conexão com o servidor em $server. Tentando de novo.';
       _changes.add(null);
       if (!rejected) await Future<void>.delayed(const Duration(seconds: 2));
     }

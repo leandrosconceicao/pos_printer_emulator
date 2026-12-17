@@ -8,6 +8,14 @@
             "name": "DEV",
             "request": "launch",
             "type": "dart"
+        },
+        {
+            // Rode antes: dart run bin/server.dart
+            "name": "Web (servidor local)",
+            "request": "launch",
+            "type": "dart",
+            "deviceId": "chrome",
+            "args": ["--dart-define=SERVER=ws://localhost:8080/ws"]
         }
     ]
 }

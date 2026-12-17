@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pos_printer_emulator/escpos.dart';
 import 'package:pos_printer_emulator/main.dart';
 import 'package:pos_printer_emulator/printer.dart';
 import 'package:pos_printer_emulator/receipt_view.dart';
@@ -99,6 +100,71 @@ void main() {
     await tester.tap(find.byIcon(Icons.menu));
     await tester.pumpAndSettle();
     expect(find.text('Adicionar impressora'), findsOneWidget);
+  });
+
+  testWidgets('até 3 impressoras lado a lado, escolhidas pelo usuário', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(1600, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final hub = PrinterHub([
+      for (final (i, name) in ['Caixa', 'Cozinha', 'Bar', 'Copa'].indexed)
+        Printer(name: name, port: 9100 + i, paperMm: i.isEven ? 80 : 58),
+    ]);
+    for (final p in hub.printers) {
+      hub.submit(p, encodeText(p.name));
+    }
+    List<int>? saved;
+    await tester.pumpWidget(
+      EmulatorApp(
+        HomePage(hub, shown: [9101], onShownChanged: (s) => saved = s),
+      ),
+    );
+    Iterable<String> columns() => tester
+        .widgetList<ReceiptView>(find.byType(ReceiptView))
+        .map((v) => v.receipt.text.trim());
+    expect(columns(), ['Cozinha']);
+
+    Future<void> tap(String name) async {
+      await tester.tap(find.bySemanticsLabel('Mostrar $name'));
+      await tester.pump();
+    }
+
+    await tap('Caixa');
+    await tap('Bar');
+    expect(columns(), ['Cozinha', 'Caixa', 'Bar']);
+    expect(find.byTooltip('Digitar texto'), findsNWidgets(3));
+    // A quarta tira a mais antiga.
+    await tap('Copa');
+    expect(columns(), ['Caixa', 'Bar', 'Copa']);
+    expect(saved, [9100, 9102, 9103]);
+    // Desmarcar tira da tela, mas a última fica.
+    await tap('Bar');
+    await tap('Caixa');
+    await tap('Copa');
+    expect(columns(), ['Copa']);
+    // Comandas de 80 mm encolhem para caber em três colunas.
+    await tap('Caixa');
+    await tap('Bar');
+    final wide = find.byWidgetPredicate(
+      (w) => w is ReceiptView && w.receipt.width == 576,
+    );
+    final size = tester.getSize(wide.first);
+    final shown = tester.getSize(
+      find.ancestor(of: wide.first, matching: find.byType(FittedBox)),
+    );
+    expect(shown.width, lessThan(size.width));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('impressora marcada que não existe mais é ignorada', (
+    tester,
+  ) async {
+    final hub = PrinterHub(loadPrinters(null));
+    await tester.pumpWidget(EmulatorApp(HomePage(hub, shown: const [1234])));
+    expect(find.text('Digitar texto'), findsOneWidget);
   });
 
   testWidgets('recusa porta repetida ou da API', (tester) async {

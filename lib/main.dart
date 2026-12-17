@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -14,23 +15,37 @@ import 'web_home.dart';
 
 const _configKey = 'printers';
 const _tokenKey = 'token';
+const _shownKey = 'shownPrinters';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
+  final shown = [
+    for (final port in prefs.getStringList(_shownKey) ?? <String>[])
+      ?int.tryParse(port),
+  ];
+  void saveShown(List<int> ports) =>
+      prefs.setStringList(_shownKey, [for (final p in ports) '$p']);
   if (kIsWeb) {
     final page = Uri.base;
+    // Com `flutter run -d chrome` a página vem do servidor de desenvolvimento,
+    // que não tem /ws: passe o servidor com --dart-define=SERVER=...
+    const server = String.fromEnvironment('SERVER');
     runApp(
       EmulatorApp(
         WebHome(
-          server: Uri(
-            scheme: page.isScheme('https') ? 'wss' : 'ws',
-            host: page.host,
-            port: page.port,
-            path: '/ws',
-          ),
+          server: server.isNotEmpty
+              ? Uri.parse(server)
+              : Uri(
+                  scheme: page.isScheme('https') ? 'wss' : 'ws',
+                  host: page.host,
+                  port: page.port,
+                  path: '/ws',
+                ),
           savedToken: prefs.getString(_tokenKey),
           onLogin: (token) => prefs.setString(_tokenKey, token),
+          shown: shown,
+          onShownChanged: saveShown,
         ),
       ),
     );
@@ -43,7 +58,7 @@ Future<void> main() async {
         prefs.setString(_configKey, jsonEncode(hub.printers)),
   );
   unawaited(hub.start());
-  runApp(EmulatorApp(HomePage(hub)));
+  runApp(EmulatorApp(HomePage(hub, shown: shown, onShownChanged: saveShown)));
 }
 
 List<Printer> loadPrinters(String? json) {
@@ -73,9 +88,21 @@ class EmulatorApp extends StatelessWidget {
   );
 }
 
+/// Quantas impressoras aparecem lado a lado.
+const maxColumns = 3;
+
 class HomePage extends StatefulWidget {
-  const HomePage(this.hub, {super.key});
+  const HomePage(
+    this.hub, {
+    super.key,
+    this.shown = const [],
+    this.onShownChanged,
+  });
   final Hub hub;
+
+  /// Portas das impressoras exibidas, da mais antiga para a mais recente.
+  final List<int> shown;
+  final ValueChanged<List<int>>? onShownChanged;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -84,8 +111,40 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   Hub get hub => widget.hub;
 
-  /// Porta da impressora selecionada.
-  int? _selected;
+  /// Portas das impressoras marcadas, da mais antiga para a mais recente.
+  /// Pode conter portas de impressoras removidas, ignoradas em [_visible].
+  late List<int> _shown = [...widget.shown];
+
+  bool get _narrow => MediaQuery.sizeOf(context).width < 700;
+
+  /// Impressoras na tela: as marcadas que existem, ou a primeira cadastrada.
+  /// Na tela estreita, só a última marcada.
+  List<Printer> _visible() {
+    final marked = [
+      for (final port in _shown)
+        ?hub.printers.where((p) => p.port == port).firstOrNull,
+    ];
+    if (marked.isEmpty) marked.addAll(hub.printers.take(1));
+    return _narrow && marked.isNotEmpty ? [marked.last] : marked;
+  }
+
+  void _setShown(List<int> ports) {
+    final existing = {for (final p in hub.printers) p.port};
+    setState(() => _shown = ports.where(existing.contains).toList());
+    widget.onShownChanged?.call(_shown);
+  }
+
+  /// Marca ou desmarca. A quarta tira a mais antiga e a última não sai.
+  void _toggle(Printer printer) {
+    if (_narrow) return _setShown([printer.port]);
+    final visible = [for (final p in _visible()) p.port];
+    if (visible.contains(printer.port)) {
+      if (visible.length > 1) _setShown(visible..remove(printer.port));
+      return;
+    }
+    visible.add(printer.port);
+    _setShown(visible.sublist(max(0, visible.length - maxColumns)));
+  }
 
   Future<void> _edit([Printer? printer]) async {
     final result = await showDialog<Printer>(
@@ -95,15 +154,20 @@ class _HomePageState extends State<HomePage> {
     if (result == null) return;
     if (printer == null) {
       await hub.add(result);
-      if (mounted) setState(() => _selected = result.port);
+      if (mounted) _toggle(result);
     } else {
+      final oldPort = printer.port;
       await hub.update(
         printer,
         name: result.name,
         port: result.port,
         paperMm: result.paperMm,
       );
-      if (mounted) setState(() => _selected = result.port);
+      if (mounted) {
+        _setShown([
+          for (final port in _shown) port == oldPort ? result.port : port,
+        ]);
+      }
     }
   }
 
@@ -141,23 +205,29 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) => StreamBuilder(
     stream: hub.changes,
     builder: (context, _) {
-      final selected =
-          hub.printers.where((p) => p.port == _selected).firstOrNull ??
-          hub.printers.firstOrNull;
-      final content = selected == null
+      final visible = _visible();
+      final content = visible.isEmpty
           ? const Center(child: Text('Adicione uma impressora.'))
-          : _receipts(selected);
-      if (MediaQuery.sizeOf(context).width < 700) {
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (i, printer) in visible.indexed) ...[
+                  if (i > 0) const VerticalDivider(width: 1),
+                  Expanded(child: _receipts(printer)),
+                ],
+              ],
+            );
+      if (_narrow) {
         return Scaffold(
           appBar: AppBar(title: const Text('Emulador POS')),
-          drawer: Drawer(child: SafeArea(child: _sidebar(selected))),
+          drawer: Drawer(child: SafeArea(child: _sidebar(visible))),
           body: content,
         );
       }
       return Scaffold(
         body: Row(
           children: [
-            SizedBox(width: 300, child: _sidebar(selected)),
+            SizedBox(width: 300, child: _sidebar(visible)),
             const VerticalDivider(width: 1),
             Expanded(child: content),
           ],
@@ -166,7 +236,7 @@ class _HomePageState extends State<HomePage> {
     },
   );
 
-  Widget _sidebar(Printer? selected) {
+  Widget _sidebar(List<Printer> visible) {
     final colors = Theme.of(context).colorScheme;
     return Material(
       child: Column(
@@ -176,17 +246,17 @@ class _HomePageState extends State<HomePage> {
               children: [
                 for (final p in hub.printers)
                   ListTile(
-                    selected: p == selected,
+                    selected: visible.contains(p),
                     selectedTileColor: colors.secondaryContainer,
-                    leading: Icon(
-                      p.online ? Icons.print : Icons.print_disabled,
-                      color: p.online ? null : colors.error,
-                      semanticLabel: p.online ? 'Online' : 'Offline',
+                    leading: Checkbox(
+                      value: visible.contains(p),
+                      semanticLabel: 'Mostrar ${p.name}',
+                      onChanged: (_) => _tapPrinter(p),
                     ),
                     title: Text(p.name),
                     subtitle: Text.rich(
                       TextSpan(
-                        text: 'Porta ${p.port}, ${p.paperMm} mm',
+                        text: 'Porta ${p.port}, ${p.paperMm}\u00a0mm',
                         children: [
                           if (p.error != null)
                             TextSpan(
@@ -196,7 +266,7 @@ class _HomePageState extends State<HomePage> {
                         ],
                       ),
                     ),
-                    onTap: () => setState(() => _selected = p.port),
+                    onTap: () => _tapPrinter(p),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -221,6 +291,13 @@ class _HomePageState extends State<HomePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (!_narrow) ...[
+                  Text(
+                    'Marque até $maxColumns impressoras para ver lado a lado.',
+                    style: TextStyle(color: colors.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 FilledButton.icon(
                   onPressed: _edit,
                   icon: const Icon(Icons.add),
@@ -243,6 +320,12 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  void _tapPrinter(Printer printer) {
+    _toggle(printer);
+    // No celular a lista fica no menu: fecha para mostrar a escolhida.
+    if (_narrow) Navigator.of(context).maybePop();
+  }
+
   Widget _receipts(Printer printer) {
     final entries = [
       for (final job in printer.jobs.reversed)
@@ -252,38 +335,49 @@ class _HomePageState extends State<HomePage> {
       children: [
         Padding(
           padding: const EdgeInsets.all(16),
-          child: SizedBox(
-            width: double.infinity,
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 16,
-              runSpacing: 8,
-              children: [
-                Text(
-                  printer.name,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
+          // Colunas estreitas mostram só os ícones, para os cabeçalhos terem
+          // a mesma altura e as comandas começarem alinhadas.
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final compact = constraints.maxWidth < 440;
+              final clear = entries.isEmpty ? null : () => hub.clear(printer);
+              void type() => _typeText(printer);
+              return Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      printer.name,
+                      style: Theme.of(context).textTheme.titleLarge,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (compact) ...[
+                    IconButton(
+                      tooltip: 'Limpar',
+                      onPressed: clear,
+                      icon: const Icon(Icons.clear_all),
+                    ),
+                    IconButton.filledTonal(
+                      tooltip: 'Digitar texto',
+                      onPressed: type,
+                      icon: const Icon(Icons.keyboard),
+                    ),
+                  ] else ...[
                     TextButton.icon(
-                      onPressed: entries.isEmpty
-                          ? null
-                          : () => hub.clear(printer),
+                      onPressed: clear,
                       icon: const Icon(Icons.clear_all),
                       label: const Text('Limpar'),
                     ),
+                    const SizedBox(width: 8),
                     FilledButton.tonalIcon(
-                      onPressed: () => _typeText(printer),
+                      onPressed: type,
                       icon: const Icon(Icons.keyboard),
                       label: const Text('Digitar texto'),
                     ),
                   ],
-                ),
-              ],
-            ),
+                ],
+              );
+            },
           ),
         ),
         Expanded(
