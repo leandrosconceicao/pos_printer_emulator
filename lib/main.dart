@@ -13,6 +13,7 @@ import 'printer_face.dart';
 import 'receipt_view.dart';
 import 'server.dart';
 import 'theme.dart';
+import 'update.dart';
 import 'web_home.dart';
 
 const _configKey = 'printers';
@@ -64,8 +65,33 @@ Future<void> main() async {
     onConfigChanged: () =>
         prefs.setString(_configKey, jsonEncode(hub.printers)),
   );
-  unawaited(hub.start());
-  runApp(EmulatorApp(HomePage(hub, shown: shown, onShownChanged: saveShown)));
+  final started = hub.start();
+  final update = ValueNotifier<UpdateInfo?>(null);
+  Future<void> checkUpdate() async {
+    if (update.value != null) return;
+    final found = await checkForUpdate();
+    if (found == null) return;
+    update.value = found;
+    // Travada, a aplicação também para de receber comandas.
+    await started;
+    await hub.stop();
+  }
+
+  if (appVersion.isNotEmpty) {
+    unawaited(checkUpdate());
+    // O emulador costuma ficar aberto por dias.
+    Timer.periodic(const Duration(hours: 6), (_) => checkUpdate());
+  }
+  runApp(
+    EmulatorApp(
+      ValueListenableBuilder(
+        valueListenable: update,
+        builder: (context, found, _) => found != null
+            ? UpdateRequiredPage(found)
+            : HomePage(hub, shown: shown, onShownChanged: saveShown),
+      ),
+    ),
+  );
 }
 
 List<Printer> loadPrinters(String? json) {

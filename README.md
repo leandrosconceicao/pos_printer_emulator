@@ -72,6 +72,23 @@ Na primeira execução já existe a impressora "Caixa", na porta 9100, com bobin
 
 Se aparecer "Porta 9100 indisponível" ao executar pelo VS Code, é o DevTools do Flutter usando essa porta. O arquivo `.vscode/settings.json` o move para a 9200; reinicie o VS Code se a mudança não fizer efeito. Em outro editor, ou para ver quem ocupa a porta: `ss -ltnp | grep 9100`.
 
+## Baixar uma versão pronta
+
+Na página **Releases** do repositório há um pacote para cada sistema:
+
+| Sistema | Arquivo | Como abrir |
+|---|---|---|
+| Linux | `pos-printer-emulator-X.Y.Z-linux-x64.tar.gz` | Descompacte e rode `pos-printer-emulator/pos_printer_emulator`. Precisa do GTK 3, já presente no Ubuntu e no Fedora com interface gráfica |
+| Windows | `pos-printer-emulator-X.Y.Z-windows-x64.zip` | Descompacte e abra `pos-printer-emulator\pos_printer_emulator.exe` |
+
+### Atualizações obrigatórias
+
+Ao abrir, e depois a cada 6 horas, o emulador consulta a última versão publicada. Se houver uma mais nova, a tela é trocada por um aviso com o link de download e as impressoras param de receber comandas até você instalar a nova versão.
+
+- Sem internet, ou se o GitHub não responder, o emulador continua funcionando.
+- Só os pacotes do pipeline fazem essa consulta. Rodando com `flutter run`, ou compilado na sua máquina, ele nunca trava.
+- A versão web não faz essa consulta.
+
 ## Enviar comandas
 
 ### Pela rede
@@ -224,6 +241,21 @@ A impressora começa em CP437, como as reais. Se "ção" sair trocado, o sistema
 - O desenho das letras não é idêntico ao da impressora. Colunas, tamanhos e posições seguem as medidas em pontos.
 - No desktop, as portas aceitam conexões da rede local sem senha. Use em ambiente de desenvolvimento.
 
+## Publicar uma versão
+
+O GitHub Actions faz tudo a partir de uma tag `vX.Y.Z`:
+
+```sh
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+O pipeline [release.yml](.github/workflows/release.yml) roda os testes, gera os pacotes de Linux e Windows e cria a versão em **Releases**, com notas geradas a partir dos commits. Uma tag fora do formato `vX.Y.Z`, como `v1.2`, é recusada.
+
+Assim que a versão é publicada, todos os emuladores em uso com versão mais antiga travam, até no meio do trabalho, dentro de 6 horas. Publique quando a versão estiver pronta para todos. Para testar antes, gere os pacotes sem publicar, rodando `flutter build` na sua máquina.
+
+A cada push na `main` e em pull requests, o [ci.yml](.github/workflows/ci.yml) roda a análise e os testes.
+
 ## Desenvolvimento
 
 ```sh
@@ -247,4 +279,6 @@ cd scripts && python3 -m unittest test_bluetooth_bridge
 
 Os testes comparam a comanda desenhada com as imagens em `test/goldens/`, geradas no Linux. Se mudar o desenho de propósito, rode `flutter test --update-goldens` e confira as imagens.
 
-As licenças das fontes DejaVu Sans Mono e Barlow estão em `fonts/`.
+## Licença
+
+MIT, veja [LICENSE](LICENSE). As licenças das fontes DejaVu Sans Mono e Barlow estão em `fonts/`.

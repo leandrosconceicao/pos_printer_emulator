@@ -10,6 +10,7 @@ import 'package:pos_printer_emulator/printer.dart';
 import 'package:pos_printer_emulator/receipt_view.dart';
 import 'package:pos_printer_emulator/server.dart';
 import 'package:pos_printer_emulator/theme.dart';
+import 'package:pos_printer_emulator/update.dart';
 
 /// Comanda com todos os recursos desenháveis.
 final sample = [
@@ -265,6 +266,22 @@ void main() {
     await tester.tap(find.text('Remover'));
     await tester.pumpAndSettle();
     expect(find.text('Remover Caixa?'), findsOneWidget);
+  });
+
+  testWidgets('tela de atualização mostra a versão e o link', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: UpdateRequiredPage(
+          UpdateInfo('1.3.0', 'https://github.com/dono/repo/releases/v1.3.0'),
+        ),
+      ),
+    );
+    expect(find.text('Atualize para a versão 1.3.0'), findsOneWidget);
+    expect(find.text('Baixar versão 1.3.0'), findsOneWidget);
+    expect(
+      find.text('https://github.com/dono/repo/releases/v1.3.0'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('recusa porta repetida ou da API', (tester) async {

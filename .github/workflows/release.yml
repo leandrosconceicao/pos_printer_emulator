@@ -1,0 +1,102 @@
+name: Release
+
+# Publica uma versão ao enviar uma tag: git tag v1.2.0 && git push origin v1.2.0
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.parse.outputs.number }}
+    steps:
+      - id: parse
+        name: Valida a tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::A tag precisa ser vX.Y.Z, por exemplo v1.2.0. Recebida: $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: [test, version]
+    # A versão mais antiga disponível, para o executável rodar em mais distribuições.
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.9
+          channel: stable
+          cache: true
+      - run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+      - run: >
+          flutter build linux --release
+          --build-name=$VERSION --build-number=${{ github.run_number }}
+          --dart-define=APP_VERSION=$VERSION
+          --dart-define=REPO=${{ github.repository }}
+      - name: Empacota
+        run: |
+          mkdir -p dist
+          cp -r build/linux/x64/release/bundle dist/pos-printer-emulator
+          tar -czf "pos-printer-emulator-$VERSION-linux-x64.tar.gz" -C dist pos-printer-emulator
+      - uses: actions/upload-artifact@v5
+        with:
+          name: linux
+          path: pos-printer-emulator-*-linux-x64.tar.gz
+
+  windows:
+    needs: [test, version]
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.9
+          channel: stable
+          cache: true
+      - run: >
+          flutter build windows --release
+          --build-name=${{ env.VERSION }} --build-number=${{ github.run_number }}
+          --dart-define=APP_VERSION=${{ env.VERSION }}
+          --dart-define=REPO=${{ github.repository }}
+      - name: Empacota
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item -Recurse build/windows/x64/runner/Release dist/pos-printer-emulator
+          Compress-Archive -Path dist/pos-printer-emulator -DestinationPath "pos-printer-emulator-$env:VERSION-windows-x64.zip"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: windows
+          path: pos-printer-emulator-*-windows-x64.zip
+
+  release:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          merge-multiple: true
+      - name: Publica a versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME"
+          pos-printer-emulator-*
+          --repo "$GITHUB_REPOSITORY"
+          --title "$GITHUB_REF_NAME"
+          --generate-notes
