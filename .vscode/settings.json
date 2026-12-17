@@ -1,0 +1,4 @@
+{
+  // O DevTools usa a 9100 por padrão, a mesma porta da impressora emulada.
+  "dart.devToolsPort": 9200
+}
